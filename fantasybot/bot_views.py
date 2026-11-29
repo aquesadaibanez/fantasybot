@@ -4,7 +4,7 @@ Callback data (Telegram caps it at 64 bytes):
     m                         menu
     v:<section>:<pos>:<page>  a section, filtered and paged
     t:<section>:<pos>:<page>:<player_id>   toggle that player in the selection
-    i                         information      a   everything
+    i                         information
     x:<section>:<player_id>   remove from the selection view
     z                         empty the selection
 """
@@ -49,7 +49,7 @@ def menu(r, selected):
         [_button(f"🔓 Libres ({count('lib')})", "v:lib:TODOS:0"),
          _button(f"👥 Mi plantilla ({count('pla')})", "v:pla:TODOS:0")],
         [_button(f"⭐ Mi selección ({len(selected)})", "v:sel:TODOS:0")],
-        [_button("ℹ️ Información", "i"), _button("📋 Todo", "a")],
+        [_button("ℹ️ Información", "i")],
     ]
     return "\n\n".join(review.header_blocks(r) + [_stamp(r)]), keyboard
 
@@ -107,14 +107,15 @@ def selection(r, selected):
             blocks.append(f"✖ {saved['name']}: ya no está en {label}.")
         else:
             blocks.append(f"{label}\n{review.player_block(item, now, SECTIONS[code][2])}")
-            total += item["ideal"] if code == "mer" else item["price"]
+            auction = code == "mer" and item["seller"] == "LaLiga"
+            total += item["ideal"] if auction else item["price"]
         buttons.append(_button(f"Quitar {saved['name']}", f"x:{key}"))
     if not selected:
         blocks.append("Todavía no has marcado a nadie.")
     else:
         verdict = "cabe" if total <= r["budget"] else "NO cabe"
         blocks.append(
-            f"Coste conjunto (puja ideal en mercado, cláusula en el resto): "
+            f"Coste conjunto (puja ideal en subastas, precio pedido o cláusula en el resto): "
             f"{review._m(total)}\nDisponible: {review._m(r['budget'])} → {verdict}\n"
             "Esto solo es una lista: no se puja ni se paga nada.")
     keyboard = _rows(buttons, 2)

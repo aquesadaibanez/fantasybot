@@ -13,12 +13,12 @@ import urllib.request
 
 from . import bot_views, limits, state
 from .api import FantasyClient
-from .review import build_review, format_review, info_block
+from .review import build_review, info_block
 
 MAX_MESSAGE = 4000
 HELP = ("Comandos:\n/revisar — lee la liga y muestra el menú\n"
         "/mercado /48h /libres /plantilla — una sección; admiten posición: /mercado DEF\n"
-        "/seleccion — los jugadores que has marcado\n/todo — el informe completo\n"
+        "/seleccion — los jugadores que has marcado\n"
         "/estado — si el login funciona y los límites activos\n/ayuda — esto")
 SHORTCUTS = {"/mercado": "mer", "/48h": "48h", "/libres": "lib",
              "/plantilla": "pla", "/seleccion": "sel"}
@@ -148,8 +148,6 @@ class Bot:
         elif command == "/revisar":
             r = self._ensure_review(chat_id, fresh=True)
             self.io.send(chat_id, *bot_views.menu(r, self.load()))
-        elif command == "/todo":
-            self.io.send(chat_id, format_review(self._ensure_review(chat_id)))
         elif command in SHORTCUTS:
             position = args[0].upper() if args else "TODOS"
             if position not in bot_views.POSITIONS:
@@ -170,7 +168,7 @@ class Bot:
             return
         notice = None
         try:
-            screen, notice = self._screen(chat["id"], query.get("data") or "")
+            screen, notice = self._screen(query.get("data") or "")
         except TelegramError:
             raise
         except Exception as e:
@@ -180,7 +178,7 @@ class Bot:
         if screen:
             self.io.edit(chat["id"], message["message_id"], *screen)
 
-    def _screen(self, chat_id, data):
+    def _screen(self, data):
         """(screen to show in place or None, short notice) for a button press."""
         r, selected = self.review, self.load()
         kind, _, rest = data.partition(":")
@@ -188,9 +186,6 @@ class Bot:
             return bot_views.menu(r, selected), None
         if kind == "i":
             return (info_block(r), [[{"text": "⬅ Menú", "callback_data": "m"}]]), None
-        if kind == "a":
-            self.io.send(chat_id, format_review(r))
-            return None, None
         if kind == "z":
             self.save({})
             return bot_views.selection(r, {}), "Selección vaciada"

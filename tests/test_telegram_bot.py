@@ -18,7 +18,8 @@ def player(pid, name, pos="DEF"):
     return {"id": pid, "name": name, "pos": pos, "status": "ok", "prob": 90,
             "trend": 5.0, "value": 1_000_000, "price": 2_000_000, "ideal": 1_500_000,
             "match": None, "free_points": [], "in_lockout": False, "unlock": None,
-            "clause": 2_000_000, "signals": [], "closes": None, "seller": "LaLiga"}
+            "clause": 2_000_000, "signals": [], "closes": None, "seller": "LaLiga",
+            "change": 200_000, "team_id": "1"}
 
 
 def fake_review():

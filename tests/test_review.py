@@ -94,6 +94,11 @@ class BuildReviewTest(unittest.TestCase):
                      "- PARTIDO: equipo 2 (casa)"):
             self.assertIn(line, text)
 
+    def test_information_only_talks_about_my_team(self):
+        info = review.info_block(review.build_review(FakeClient(), now=NOW))
+        for name in ("Barato", "Pronto", "Libre", "Bloqueado", "Caro", "Descartados"):
+            self.assertNotIn(name, info)
+
     def test_advanced_matches_do_not_start_the_jornada(self):
         def match(date):
             return {"matchDate": date, "localId": 1, "visitorId": 2}
@@ -105,6 +110,23 @@ class BuildReviewTest(unittest.TestCase):
 
 
 class PureTest(unittest.TestCase):
+    def test_daily_change_amounts(self):
+        self.assertEqual(review._change(200_000), " (+200K)")
+        self.assertEqual(review._change(-1_100_000), " (-1,1M)")
+        self.assertEqual(review._change(999_800), " (+1,0M)")
+        self.assertEqual((review._change(0), review._change(None)), ("", ""))
+        row = {"valor": 10_200_000, "valor1": 10_000_000}
+        self.assertEqual(review.daily_change(row, 10_200_000), 200_000)
+
+    def test_owner_price_only_on_manager_listings(self):
+        base = {"name": "X", "pos": "DEF", "status": "ok", "prob": 90, "change": 0,
+                "value": 1_000_000, "price": 3_000_000, "ideal": 1_000_000,
+                "match": None, "free_points": []}
+        now = NOW
+        self.assertIn("PIDE EL PROPIETARIO: 3,0 M",
+                      review.player_block({**base, "seller": "mánager"}, now, "market"))
+        self.assertNotIn("PIDE", review.player_block({**base, "seller": "LaLiga"}, now, "market"))
+
     def test_unknown_start_chance_is_neutral_not_ignored(self):
         self.assertLess(review.score(None, 5, 6, 0.5), review.score(90, 5, 6, 0.5))
 
