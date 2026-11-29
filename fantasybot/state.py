@@ -25,8 +25,19 @@ BID_PLAN_PATH = os.path.join(STATE_DIR, "bid_plan.json")
 RIVALS_SNAPSHOT_PATH = os.path.join(STATE_DIR, "rivals_snapshot.json")
 ACTIVITY_HISTORY_PATH = os.path.join(STATE_DIR, "activity_history.json")
 VALUE_HISTORY_DIR = os.path.join(STATE_DIR, "value_history")
+SELECTION_PATH = os.path.join(STATE_DIR, "selection.json")
 SQUAD_HISTORY_PATH = os.path.join(STATE_DIR, "squad_history.json")
 PLAYERS_CACHE_PATH = os.path.join(STATE_DIR, "players_cache.json")
+
+
+# --- players the user marked as interesting (from the Telegram bot) ---
+def load_selection() -> dict:
+    """{"<section>:<player_id>": {"name": ...}}"""
+    return _read(SELECTION_PATH, {})
+
+
+def save_selection(selection: dict):
+    _write(SELECTION_PATH, selection)
 
 
 def load_players_cache() -> dict:

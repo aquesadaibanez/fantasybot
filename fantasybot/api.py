@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import auth, config
+from . import auth, config, limits
 
 
 class FantasyError(Exception):
@@ -36,6 +36,9 @@ class FantasyClient:
 
     # --- requests ---
     def _request(self, method: str, path: str, body=None):
+        if method != "GET" and not limits.writes_allowed():
+            raise FantasyError("Writing to the game is disabled. Set "
+                               "FANTASYBOT_ALLOW_WRITES=1 to enable it.")
         if self._is_expiring():
             self.refresh()
         return self._do(method, path, body, retry_on_401=True)
@@ -142,12 +145,36 @@ class FantasyClient:
         """Fetches master list of all players in the competition with past season points and valuations."""
         return self.get(self._cmp("/players?x-lang=es"))
 
+    def current_week(self):
+        return self.get(self._cmp("/week/current"))
+
+    def calendar(self, week_number):
+        return self.get(self._cmp(f"/calendar?weekNumber={week_number}"))
+
+    # --- limits ---
+    def _check_spend(self, league_id, amount, ignore_market_id=None):
+        """Refuses a spend that would break the minimum balance (see limits.py)."""
+        if not limits.writes_allowed():
+            return  # the write itself is refused in _request
+        team_id = next((str(lg["team"]["id"]) for lg in self.leagues()
+                        if str(lg["id"]) == str(league_id)), None)
+        if team_id is None:
+            raise FantasyError(f"League {league_id} is not in this account.")
+        try:
+            limits.check_spend(
+                amount, self.team(league_id, team_id)["teamMoney"],
+                limits.pending_money(self.market(league_id), ignore_market_id))
+        except limits.LimitError as e:
+            raise FantasyError(str(e))
+
     # --- writes: market ---
     def make_bid(self, league_id, market_id, money):
+        self._check_spend(league_id, money)
         return self.post(self._cmp(
             f"/league/{league_id}/market/{market_id}/bid?x-lang=es"), {"money": money})
 
     def modify_bid(self, league_id, market_id, bid_id, money):
+        self._check_spend(league_id, money, ignore_market_id=market_id)
         return self.put(self._cmp(
             f"/league/{league_id}/market/{market_id}/bid/{bid_id}?x-lang=es"),
             {"money": money})
@@ -172,6 +199,7 @@ class FantasyClient:
     # --- writes: buyout clauses ---
     def pay_buyout_clause(self, league_id, player_id, amount):
         """Buyout: pays the release clause of another manager's player."""
+        self._check_spend(league_id, amount)
         return self.post(self._cmp(
             f"/league/{league_id}/buyout/{player_id}/pay?x-lang=es"),
             {"buyoutClauseToPay": amount})

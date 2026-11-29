@@ -12,6 +12,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import urllib.error
 import urllib.parse
@@ -57,7 +58,8 @@ def load_tokens() -> dict:
 
 
 def save_tokens(tokens: dict):
-    with open(config.TOKENS_PATH, "w", encoding="utf-8") as f:
+    fd = os.open(config.TOKENS_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(fd, "w", encoding="utf-8") as f:
         json.dump(tokens, f, indent=2)
 
 
@@ -93,6 +95,32 @@ def extract_code(pasted: str) -> str:
         if "code" in params:
             return params["code"][0]
     return pasted
+
+
+def redirect_from_text(text: str, expected_state: str) -> str:
+    """Finds the authredirect:// URL inside copied text (e.g. the whole console line)
+    and checks it is complete and belongs to the current attempt."""
+    found = re.search(r"authredirect://[^'\"]+", text)
+    if not found:
+        raise AuthError("The clipboard has no 'authredirect://' URL. Copy it again.")
+    url = re.sub(r"\s+", "", found.group(0))
+    if "\u2026" in url:
+        raise AuthError("The copied URL is truncated. Use 'Copy message' instead.")
+    params = urllib.parse.parse_qs(url.split("?", 1)[-1])
+    if len(params.get("code", [""])[0].split(".")) != 5:
+        raise AuthError("The copied code is incomplete. Copy the whole URL.")
+    if params.get("state", [""])[0] != expected_state:
+        raise AuthError("That URL is from another attempt. Run `fantasybot login` "
+                        "again and use the new URL.")
+    return url
+
+
+def finish_login_from_text(text: str) -> dict:
+    if not os.path.exists(config.PKCE_PATH):
+        raise AuthError(".pkce.json is missing. Run the login step first.")
+    with open(config.PKCE_PATH, encoding="utf-8") as f:
+        state = json.load(f)["state"]
+    return finish_login(redirect_from_text(text, state))
 
 
 def _post_token(body: dict) -> dict:
