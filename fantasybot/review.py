@@ -209,6 +209,7 @@ def assess(pm, price, ctx, kind):
     team_id = str(pm.get("teamId") or (pm.get("team") or {}).get("id"))
     player_score = score(prob, trend, points, ease, overpay=overpay)
     return {
+        "id": str(pm.get("id")),
         "team_id": team_id,
         "match": ctx["fixtures"].get(team_id),
         "free_points": ctx["free_points"].get(str(pm.get("id")), []),
@@ -402,7 +403,7 @@ def _trend_icon(trend):
     return "📈" if trend > 0 else "📉"
 
 
-def _player(it, now, kind):
+def player_block(it, now, kind):
     """One player block in the user's layout; `kind` decides the extra lines."""
     start = "sin dato" if it["prob"] is None else f"{it['prob']}%"
     if it["status"] in UNAVAILABLE:
@@ -431,28 +432,18 @@ def _player(it, now, kind):
     return "\n".join(out)
 
 
-def format_review(r):
-    now = _parse(r["now"])
+def header_blocks(r):
     start = _parse(r["start"])
     head = [f"REVISION — {r['league']}", "", f"💰 SALDO: {_m(r['money'])}"]
     if start:
         head.append(f"📅 CALENDARIO: J{r['gameweek']} empieza {_when(start)}")
-    blocks = ["\n".join(head),
-              "OPINION EXPERTOS\nSin análisis todavía (llega en la iteración 2)."]
+    return ["\n".join(head),
+            "OPINION EXPERTOS\nSin análisis todavía (llega en la iteración 2)."]
 
-    def section(title, items, kind, empty):
-        blocks.append(title)
-        blocks.extend(_player(i, now, kind) for i in items)
-        if not items:
-            blocks.append(empty)
 
-    section("🛒 MERCADO 🛒", r["market"], "market", "Nada cumple los filtros.")
-    section("🔓 CLAUSULAS QUE SE LIBERAN EN 48H 🔓", r["clauses_soon"], "soon",
-            "Ninguna cumple los filtros.")
-    section("🔓 MEJORES CLAUSULAS YA LIBRES 🔓", r["clauses_free"], "free",
-            "Ninguna cumple los filtros.")
-    section("👥 TU PLANTILLA 👥", r["squad"], "squad", "Sin jugadores.")
-
+def info_block(r):
+    now = _parse(r["now"])
+    start = _parse(r["start"])
     info = ["ℹ️ INFORMACIÓN"]
     info.append(f"Disponible para gastar: {_m(r['budget'])} "
                 f"(reserva {_m(r['money'] - r['budget'])})")
@@ -482,5 +473,25 @@ def format_review(r):
     info += [f"⚠️ {w}" for w in r["warnings"]]
     info.append("PUJA IDEAL es una estimación propia aún sin validar. Referencia: "
                 f"{BID_REFERENCE_URL}")
-    blocks.append("\n".join(info))
+    return "\n".join(info)
+
+
+def format_review(r):
+    now = _parse(r["now"])
+    blocks = header_blocks(r)
+
+    def section(title, items, kind, empty):
+        blocks.append(title)
+        blocks.extend(player_block(i, now, kind) for i in items)
+        if not items:
+            blocks.append(empty)
+
+    section("🛒 MERCADO 🛒", r["market"], "market", "Nada cumple los filtros.")
+    section("🔓 CLAUSULAS QUE SE LIBERAN EN 48H 🔓", r["clauses_soon"], "soon",
+            "Ninguna cumple los filtros.")
+    section("🔓 MEJORES CLAUSULAS YA LIBRES 🔓", r["clauses_free"], "free",
+            "Ninguna cumple los filtros.")
+    section("👥 TU PLANTILLA 👥", r["squad"], "squad", "Sin jugadores.")
+
+    blocks.append(info_block(r))
     return "\n\n".join(blocks)

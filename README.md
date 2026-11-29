@@ -37,8 +37,12 @@ the exception) narrows it down further.
 ```bash
 python -m fantasybot login --clipboard  # paso 2 leyendo la URL del portapapeles (macOS)
 python -m fantasybot revisar            # mercado, cláusulas y plantilla (solo lectura)
-python -m fantasybot bot                # el mismo informe desde Telegram (/revisar)
+python -m fantasybot bot                # lo mismo desde Telegram, con botones
 ```
+
+En Telegram, `/revisar` muestra un menú por secciones, con filtro por posición y
+páginas de 10; en mercado y cláusulas puedes marcar jugadores y verlos en
+`/seleccion` (es solo una lista, no puja ni paga).
 
 Configuración en `.env` (ignorado por git): `FANTASYBOT_LEAGUE`,
 `FANTASYBOT_MIN_BALANCE` (10000000 por defecto), `TELEGRAM_BOT_TOKEN` y
