@@ -32,6 +32,22 @@ into much) — this fixes it for most people immediately. If it still fails, an
 `AADB2Cxxxxx` code in the error detail (rerun with the actual redirect URL and check
 the exception) narrows it down further.
 
+## Revisión y bot de Telegram (esta copia)
+
+```bash
+python -m fantasybot login --clipboard  # paso 2 leyendo la URL del portapapeles (macOS)
+python -m fantasybot revisar            # mercado, cláusulas y plantilla (solo lectura)
+python -m fantasybot bot                # el mismo informe desde Telegram (/revisar)
+```
+
+Configuración en `.env` (ignorado por git): `FANTASYBOT_LEAGUE`,
+`FANTASYBOT_MIN_BALANCE` (10000000 por defecto), `TELEGRAM_BOT_TOKEN` y
+`TELEGRAM_USER_ID`.
+
+**Escritura desactivada por defecto:** ningún comando modifica el juego sin
+`FANTASYBOT_ALLOW_WRITES=1`, y ninguna puja o cláusula puede dejar el saldo,
+contando las pujas pendientes, por debajo del mínimo.
+
 ## Commands
 
 ```bash

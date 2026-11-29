@@ -38,5 +38,19 @@ ROOT = os.path.expanduser(ROOT)
 TOKENS_PATH = os.path.join(ROOT, "tokens.json")
 PKCE_PATH = os.path.join(ROOT, ".pkce.json")
 
+ENV_PATH = os.path.join(ROOT, ".env")
+
+
+def load_env(path=ENV_PATH):
+    """Reads KEY=VALUE lines from .env; real environment variables win."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            key, sep, value = line.strip().partition("=")
+            if sep and key and not key.startswith("#"):
+                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
 # Margin for refreshing the token before it expires (seconds).
 TOKEN_EXPIRY_MARGIN = 120

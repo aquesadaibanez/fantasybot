@@ -11,11 +11,13 @@
 
 import argparse
 import json
+import subprocess
 import sys
 import time
 from datetime import date, datetime, timezone
 
 from . import auth
+from . import config
 from .api import FantasyClient, FantasyError
 from .sources import lineups as ff_lineups
 from .sources.market_trends import market_trends
@@ -34,8 +36,12 @@ def _print_json(obj):
 
 
 def cmd_login(args):
-    if args.redirect:
-        tokens = auth.finish_login(args.redirect)
+    if args.clipboard or args.redirect:
+        if args.clipboard:  # macOS: avoids pasting a very long, short-lived URL
+            text = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+            tokens = auth.finish_login_from_text(text)
+        else:
+            tokens = auth.finish_login(args.redirect)
         print("[OK] Tokens saved.")
         print(f"  refresh_token: {'yes' if tokens.get('refresh_token') else 'NO'}")
     else:
@@ -441,6 +447,25 @@ def cmd_tasks(args):
         print(f"  #{t['id']} {t['text']}{due}")
 
 
+def cmd_review(args):
+    from . import review
+    rep = review.build_review(FantasyClient())
+    if args.json:
+        return _print_json(rep)
+    print(review.format_review(rep))
+
+
+def cmd_bot(args):
+    from . import telegram_bot
+    try:
+        telegram_bot.run()
+    except telegram_bot.TelegramError as e:
+        print(f"[ERROR] {e}", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        print("\nBot detenido.")
+
+
 def cmd_rivals(args):
     """Analyze all rivals in the active league: estimated cash, market activity, clauses."""
     from .strategy import rivals as rivals_mod
@@ -648,7 +673,15 @@ def build_parser():
 
     lp = sub.add_parser("login", help="OAuth login (2 steps)")
     lp.add_argument("redirect", nargs="?", help="authredirect:// URL from step 2")
+    lp.add_argument("--clipboard", action="store_true",
+                    help="step 2 reading the URL from the clipboard (macOS)")
     lp.set_defaults(func=cmd_login)
+
+    rw = sub.add_parser("revisar", help="market, clause and squad review (read only)")
+    rw.add_argument("--json", action="store_true", help="JSON output")
+    rw.set_defaults(func=cmd_review)
+
+    sub.add_parser("bot", help="Telegram bot (read only)").set_defaults(func=cmd_bot)
 
     for name, func in [("refresh", cmd_refresh), ("me", cmd_me),
                        ("leagues", cmd_leagues), ("team", cmd_team),
@@ -767,6 +800,7 @@ def main(argv=None):
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+    config.load_env()
     args = build_parser().parse_args(argv)
     try:
         args.func(args)

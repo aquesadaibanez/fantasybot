@@ -1,0 +1,119 @@
+import unittest
+from datetime import datetime
+
+from fantasybot import review
+
+NOW = datetime.fromisoformat("2026-11-29T18:00:00+01:00")
+
+
+def pm(pid, name, pos=3, value=10_000_000, status="ok", team="1"):
+    return {"id": pid, "nickname": name, "name": name, "positionId": pos,
+            "marketValue": value, "playerStatus": status, "teamId": team}
+
+
+def owned(master, clause, unlock):
+    return {"playerMaster": master, "buyoutClause": clause,
+            "buyoutClauseLockedEndTime": unlock, "isShielded": False,
+            "playerTeamId": "t" + master["id"]}
+
+
+class FakeClient:
+    def __init__(self):
+        self.mine = pm("1", "Propio")
+
+    def default_ids(self):
+        return "L", "T"
+
+    def leagues(self):
+        return [{"id": "L", "name": "Liga ", "team": {"id": "T"}}]
+
+    def team(self, lid, tid):
+        return {"teamMoney": 30_000_000,
+                "players": [owned(self.mine, 20_000_000, "2026-12-30T00:00:00+01:00")]}
+
+    def market(self, lid):
+        def row(p, closes="2026-11-30T11:11:00+01:00"):
+            return {"discr": "marketPlayerLeague", "id": "m" + p["id"],
+                    "playerMaster": p, "salePrice": p["marketValue"],
+                    "expirationDate": closes}
+        return [row(pm("2", "Barato")),
+                row(pm("3", "Caro", value=25_000_000)),
+                row(pm("4", "Mister", pos=5)),
+                row(pm("5", "Cerrado"), "2026-11-29T10:00:00+01:00"),
+                row(pm("6", "Lesionado", status="injured"))]
+
+    def league_teams(self, lid):
+        return [{"id": "R", "manager": {"managerName": "Rival"}, "players": [
+            owned(pm("7", "Pronto"), 12_000_000, "2026-11-30T11:00:00+01:00"),
+            owned(pm("8", "Libre"), 12_000_000, "2026-11-01T00:00:00+01:00"),
+            owned(pm("9", "Lejano"), 12_000_000, "2026-12-20T00:00:00+01:00"),
+            owned(pm("10", "Bloqueado"), 12_000_000, "2026-12-01T12:00:00+01:00")]}]
+
+    def all_players(self):
+        return []
+
+    def current_week(self):
+        return {"weekNumber": 14, "nextWeek": 15, "isLive": True}
+
+    def calendar(self, n):
+        return [{"localId": 1, "visitorId": 2,
+                 "matchDate": "2026-12-02T12:00:00+01:00"}]
+
+
+class BuildReviewTest(unittest.TestCase):
+    def setUp(self):
+        patches = [("probable_lineups", lambda: {}), ("trends_index", lambda: {})]
+        for name, fake in patches:
+            original = getattr(review, name)
+            setattr(review, name, fake)
+            self.addCleanup(setattr, review, name, original)
+        original = review.rivals_mod.analyze_rivals
+        review.rivals_mod.analyze_rivals = lambda c, l: []
+        self.addCleanup(setattr, review.rivals_mod, "analyze_rivals", original)
+
+    def test_sections_and_hard_filters(self):
+        r = review.build_review(FakeClient(), now=NOW)
+        self.assertEqual([i["name"] for i in r["market"]], ["Barato"])
+        self.assertEqual(sorted(i["name"] for i in r["market_discarded"]),
+                         ["Caro", "Lesionado"])  # over 30M - 10M reserve; injured
+        self.assertEqual(sorted(i["name"] for i in r["clauses_soon"]), ["Bloqueado", "Pronto"])
+        self.assertEqual([i["name"] for i in r["clauses_free"]], ["Libre"])
+        self.assertEqual(r["gameweek"], 15)
+
+    def test_lockout_flags_unlocks_in_the_last_24h(self):
+        r = review.build_review(FakeClient(), now=NOW)
+        flags = {i["name"]: i["in_lockout"] for i in r["clauses_soon"]}
+        self.assertEqual(flags, {"Pronto": False, "Bloqueado": True})
+
+    def test_text_renders(self):
+        text = review.format_review(review.build_review(FakeClient(), now=NOW))
+        self.assertIn("J15 empieza", text)
+        self.assertNotIn("Mister", text)
+
+
+class PureTest(unittest.TestCase):
+    def test_unknown_start_chance_is_neutral_not_ignored(self):
+        self.assertLess(review.score(None, 5, 6, 0.5), review.score(90, 5, 6, 0.5))
+
+    def test_missing_experts_do_not_penalise(self):
+        self.assertEqual(review.score(100, 10, 8, 1.0), 100.0)
+
+    def test_clause_overpay_lowers_the_score(self):
+        self.assertEqual(review.score(100, 10, 8, 1.0, overpay=1.0), 85.0)
+
+    def test_recent_points_counts_missed_jornadas_as_zero(self):
+        weeks = review.finished_weeks({"weekNumber": 14, "isLive": True})
+        self.assertEqual(weeks, [9, 10, 11, 12, 13])
+        self.assertEqual(review.recent_points(
+            [{"weekNumber": 13, "points": 10}, {"weekNumber": 14, "points": 99}], weeks), 2.0)
+
+    def test_trend_ignores_a_namesake(self):
+        self.assertIsNone(review.trend_pct({"valor": 1_000_000, "valor7": 900_000}, 9_000_000))
+
+    def test_suggested_bid_stays_within_15_percent(self):
+        self.assertEqual(review.suggested_bid(10_000_000, 50, 100), 11_500_000)
+        self.assertEqual(review.suggested_bid(10_000_000, -5, 40), 10_000_000)
+
+    def test_sell_needs_signals(self):
+        self.assertEqual(len(review.sell_signals(-2, 20, "ok")), 2)
+        self.assertEqual(review.sell_signals(3, 90, "ok"), [])
