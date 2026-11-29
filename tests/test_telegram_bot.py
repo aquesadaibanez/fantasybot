@@ -1,3 +1,5 @@
+import os
+import tempfile
 import unittest
 
 from fantasybot import auth, telegram_bot
@@ -121,6 +123,16 @@ class BotTest(unittest.TestCase):
         parts = telegram_bot.chunks("a" * 25 + "\n" + "b" * 5, size=10)
         self.assertTrue(all(len(p) <= 10 for p in parts))
         self.assertEqual("".join(parts).replace("\n", ""), "a" * 25 + "b" * 5)
+
+
+class SingleInstanceTest(unittest.TestCase):
+    def test_second_bot_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "bot.lock")
+            first = telegram_bot.single_instance(path)
+            with self.assertRaises(telegram_bot.TelegramError):
+                telegram_bot.single_instance(path)
+            first.close()
 
 
 class ClipboardLoginTest(unittest.TestCase):

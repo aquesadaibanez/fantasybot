@@ -7,6 +7,9 @@ Callback data (Telegram caps it at 64 bytes):
     i                         information
     x:<section>:<player_id>   remove from the selection view
     z                         empty the selection
+Orders (order_views.py):
+    o  prepare   e:<key>  change amount   p  plan   ok/ok2:<token>  confirm
+    no discard   l  list  c:<order id>  cancel
 """
 
 from . import review
@@ -49,7 +52,7 @@ def menu(r, selected):
         [_button(f"🔓 Libres ({count('lib')})", "v:lib:TODOS:0"),
          _button(f"👥 Mi plantilla ({count('pla')})", "v:pla:TODOS:0")],
         [_button(f"⭐ Mi selección ({len(selected)})", "v:sel:TODOS:0")],
-        [_button("ℹ️ Información", "i")],
+        [_button("ℹ️ Información", "i"), _button("📋 Órdenes", "l")],
     ]
     return "\n\n".join(review.header_blocks(r) + [_stamp(r)]), keyboard
 
@@ -117,9 +120,10 @@ def selection(r, selected):
         blocks.append(
             f"Coste conjunto (puja ideal en subastas, precio pedido o cláusula en el resto): "
             f"{review._m(total)}\nDisponible: {review._m(r['budget'])} → {verdict}\n"
-            "Esto solo es una lista: no se puja ni se paga nada.")
+            "Nada se envía hasta que prepares las órdenes y las confirmes.")
     keyboard = _rows(buttons, 2)
     if selected:
+        keyboard.insert(0, [_button("📝 Preparar órdenes", "o")])
         keyboard.append([_button("🗑 Vaciar selección", "z")])
     keyboard.append([_button("⬅ Menú", "m")])
     return "\n\n".join(blocks), keyboard

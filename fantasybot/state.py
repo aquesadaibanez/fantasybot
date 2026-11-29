@@ -26,6 +26,7 @@ RIVALS_SNAPSHOT_PATH = os.path.join(STATE_DIR, "rivals_snapshot.json")
 ACTIVITY_HISTORY_PATH = os.path.join(STATE_DIR, "activity_history.json")
 VALUE_HISTORY_DIR = os.path.join(STATE_DIR, "value_history")
 SELECTION_PATH = os.path.join(STATE_DIR, "selection.json")
+ORDERS_PATH = os.path.join(STATE_DIR, "orders.json")
 SQUAD_HISTORY_PATH = os.path.join(STATE_DIR, "squad_history.json")
 PLAYERS_CACHE_PATH = os.path.join(STATE_DIR, "players_cache.json")
 
@@ -38,6 +39,24 @@ def load_selection() -> dict:
 
 def save_selection(selection: dict):
     _write(SELECTION_PATH, selection)
+
+
+# --- orders confirmed from the Telegram bot (see orders.py) ---
+def load_orders() -> list:
+    """Unlike other state, a corrupt file must not read as "no orders"."""
+    if not os.path.exists(ORDERS_PATH):
+        return []
+    with open(ORDERS_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_orders(orders: list):
+    """Raises on failure: an order must not run if it can't be marked as run."""
+    os.makedirs(os.path.dirname(ORDERS_PATH), exist_ok=True)
+    tmp = f"{ORDERS_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(orders, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, ORDERS_PATH)
 
 
 def load_players_cache() -> dict:

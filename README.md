@@ -44,6 +44,11 @@ En Telegram, `/revisar` muestra un menú por secciones, con filtro por posición
 páginas de 10; en mercado y cláusulas puedes marcar jugadores y verlos en
 `/seleccion` (es solo una lista, no puja ni paga).
 
+**Órdenes:** desde `/seleccion`, «Preparar órdenes» → ajustar cifras → «Ver plan» →
+confirmar. Las subastas se pujan 2 minutos antes del cierre, las ofertas a otros
+mánagers al confirmar y las cláusulas al estar libres. El bot debe estar abierto a
+esa hora. Sin `FANTASYBOT_ALLOW_WRITES=1` todo es simulación. `/ordenes` lista y cancela.
+
 Configuración en `.env` (ignorado por git): `FANTASYBOT_LEAGUE`,
 `FANTASYBOT_MIN_BALANCE` (10000000 por defecto), `TELEGRAM_BOT_TOKEN` y
 `TELEGRAM_USER_ID`.

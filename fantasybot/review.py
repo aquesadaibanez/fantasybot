@@ -339,6 +339,7 @@ def build_review(client, now=None):
             it = assess(p["playerMaster"], clause, ctx, "clausula")
             it["owner"] = (rival.get("manager") or {}).get("managerName")
             it["player_id"] = p["playerMaster"]["id"]
+            it["player_team_id"] = p.get("playerTeamId")
             it["unlock"] = unlock.isoformat() if unlock else None
             if unlock and unlock > now:
                 it["in_lockout"] = bool(start and start - CLAUSE_LOCKOUT <= unlock < start)
@@ -373,7 +374,7 @@ def build_review(client, now=None):
     free_ok, _ = _split(free, budget)
     squad.sort(key=lambda i: (-len(i["signals"]), i["score"]))
     return {
-        "league": (league.get("name") or str(lid)).strip(),
+        "league": (league.get("name") or str(lid)).strip(), "league_id": str(lid),
         "now": now.isoformat(), "money": money, "budget": budget,
         "gameweek": upcoming, "start": start.isoformat() if start else None,
         "warnings": warnings,
