@@ -56,8 +56,8 @@ class FakeClient:
         return {"weekNumber": 14, "nextWeek": 15, "isLive": True}
 
     def calendar(self, n):
-        return [{"localId": 1, "visitorId": 2,
-                 "matchDate": "2026-12-02T12:00:00+01:00"}]
+        date = "2026-12-02T12:00:00+01:00" if n == 15 else "2027-03-01T12:00:00+01:00"
+        return [{"localId": 1, "visitorId": 2, "matchDate": date}]
 
 
 class BuildReviewTest(unittest.TestCase):
@@ -89,6 +89,19 @@ class BuildReviewTest(unittest.TestCase):
         text = review.format_review(review.build_review(FakeClient(), now=NOW))
         self.assertIn("J15 empieza", text)
         self.assertNotIn("Mister", text)
+        for line in ("REVISION — Liga", "💰 SALDO", "OPINION EXPERTOS", "- TITULAR: sin dato",
+                     "- CLAUSULA: 12,0 M", "- LIBRE: lun 30/11 11:00", "- PUJA IDEAL:",
+                     "- PARTIDO: equipo 2 (casa)"):
+            self.assertIn(line, text)
+
+    def test_advanced_matches_do_not_start_the_jornada(self):
+        def match(date):
+            return {"matchDate": date, "localId": 1, "visitorId": 2}
+        calendar = [match("2026-12-02T19:00:00+01:00")] + [
+            match(f"2027-02-0{d}T21:00:00+01:00") for d in (5, 6, 7)]
+        advanced, main = review.split_calendar(calendar)
+        self.assertEqual(len(advanced), 1)
+        self.assertEqual(review.next_gameweek_start(calendar).month, 2)
 
 
 class PureTest(unittest.TestCase):

@@ -30,7 +30,11 @@ GOOD_POINTS_PER_WEEK = 8      # average over the last 5 jornadas that scores 100
 TREND_FULL_SCALE = 10         # +/- % in 7 days that maps to 100% / 0%
 MAX_CLAUSE_PENALTY = 15       # score points lost when a clause is >= 2x the value
 MAX_VALUE_MISMATCH = 0.25     # trend row ignored if its value is this far from the API's
-FREE_CLAUSES_SHOWN = 5
+FREE_CLAUSES_SHOWN = 15
+LAST_GAMEWEEK = 38
+ADVANCE_GAP = timedelta(days=5)   # matches this far apart are separate blocks
+ADVANCE_HORIZON = timedelta(days=7)
+TREND_FLAT = 1.0                  # |7d %| under this counts as "holding"
 CLAUSE_WINDOW = timedelta(hours=48)
 CLAUSE_LOCKOUT = timedelta(hours=24)
 BID_REFERENCE_URL = "https://www.analiticafantasy.com/fantasy-la-liga/puja-ideal"
@@ -137,10 +141,58 @@ def sell_signals(trend, prob, status):
     return out
 
 
+def split_calendar(calendar):
+    """(advanced, main) matches of a jornada. Some jornadas play a few matches weeks
+    early; those don't lock lineups or clauses, so only the main block sets the start."""
+    dated = sorted(((_parse(m.get("matchDate")), m) for m in calendar or []
+                    if _parse(m.get("matchDate"))), key=lambda x: x[0])
+    if not dated:
+        return [], []
+    blocks = [[dated[0]]]
+    for item in dated[1:]:
+        if item[0] - blocks[-1][-1][0] > ADVANCE_GAP:
+            blocks.append([])
+        blocks[-1].append(item)
+    main = max(range(len(blocks)), key=lambda i: len(blocks[i]))
+    return ([m for b in blocks[:main] for _, m in b], [m for _, m in blocks[main]])
+
+
 def next_gameweek_start(calendar):
-    """First kickoff of a jornada's calendar, or None."""
-    times = [t for t in (_parse(m.get("matchDate")) for m in calendar or []) if t]
-    return min(times) if times else None
+    """First kickoff of a jornada's main block, or None."""
+    main = split_calendar(calendar)[1]
+    return _parse(main[0]["matchDate"]) if main else None
+
+
+def advanced_matches(client, upcoming, first_calendar, now):
+    """[(jornada, match)] played, or about to be played, ahead of their jornada."""
+    found = [(upcoming, m) for m in split_calendar(first_calendar)[0]]
+    for week in range(upcoming + 1, LAST_GAMEWEEK + 1):
+        for m in client.calendar(week) or []:
+            when = _parse(m.get("matchDate"))
+            if when and when < now + ADVANCE_HORIZON:
+                found.append((week, m))
+    return sorted(found, key=lambda x: x[1]["matchDate"])
+
+
+def fixtures_by_team(calendar, names):
+    """{team_id: (rival name, "casa"|"fuera", kickoff)} for the jornada's main block."""
+    out = {}
+    for m in split_calendar(calendar)[1]:
+        home, away = str(m.get("localId")), str(m.get("visitorId"))
+        out[home] = (names.get(away, f"equipo {away}"), "casa", m.get("matchDate"))
+        out[away] = (names.get(home, f"equipo {home}"), "fuera", m.get("matchDate"))
+    return out
+
+
+def team_names(squads):
+    """{team_id: name}. Only squad reads carry names, so gather them from the league's."""
+    names = {}
+    for squad in squads:
+        for p in squad.get("players") or []:
+            team = (p.get("playerMaster") or {}).get("team") or {}
+            if team.get("id") and team.get("name"):
+                names[str(team["id"])] = team["name"]
+    return names
 
 
 def assess(pm, price, ctx, kind):
@@ -152,15 +204,21 @@ def assess(pm, price, ctx, kind):
     row = match_name(pm.get("nickname", ""), pm.get("name", ""), ctx["trends"])
     trend = trend_pct(row, value)
     points = recent_points(ctx["week_points"].get(str(pm.get("id"))), ctx["weeks"])
-    ease = ctx["ease"].get(str(pm.get("teamId")))
+    ease = ctx["ease"].get(str(pm.get("teamId") or (pm.get("team") or {}).get("id")))
     overpay = price / value - 1 if kind == "clausula" and value else 0.0
+    team_id = str(pm.get("teamId") or (pm.get("team") or {}).get("id"))
+    player_score = score(prob, trend, points, ease, overpay=overpay)
     return {
+        "team_id": team_id,
+        "match": ctx["fixtures"].get(team_id),
+        "free_points": ctx["free_points"].get(str(pm.get("id")), []),
+        "ideal": suggested_bid(value, trend, score(prob, trend, points, ease)),
         "name": pm.get("nickname") or pm.get("name"),
         "pos": POS.get(int(_num(pm.get("positionId"))), "?"),
         "status": pm.get("playerStatus"),
         "prob": prob, "trend": trend, "points": points, "ease": ease,
         "value": int(value), "price": int(price), "overpay": overpay,
-        "score": score(prob, trend, points, ease, overpay=overpay),
+        "score": player_score,
     }
 
 
@@ -211,9 +269,27 @@ def build_review(client, now=None):
         trends = {}
         warnings.append("No pude leer las tendencias de valor.")
 
+    advanced = advanced_matches(client, upcoming, calendars[0], now)
+    squads = [client.team(lid, str(t["id"])) for t in teams]
+    names = team_names(squads + [team])
+    week_points = {str(p.get("id")): p.get("weekPoints") for p in players}
+    free_points = {}
+    for number, m in advanced:
+        if _parse(m["matchDate"]) >= now:
+            continue
+        sides = {str(m.get("localId")), str(m.get("visitorId"))}
+        for p in players:
+            if str(p.get("teamId")) in sides:
+                for w in p.get("weekPoints") or []:
+                    if w.get("weekNumber") == number:
+                        free_points.setdefault(str(p.get("id")), []).append(
+                            (number, w.get("points")))
+
     ctx = {
+        "fixtures": fixtures_by_team(calendars[0], names),
+        "free_points": free_points,
         "lineups": lineups, "trends": trends,
-        "week_points": {str(p.get("id")): p.get("weekPoints") for p in players},
+        "week_points": week_points,
         "weeks": finished_weeks(week),
         "ease": schedule_ease(team_strength_index(players), calendars),
     }
@@ -266,6 +342,8 @@ def build_review(client, now=None):
         if _is_coach(pm):
             continue
         it = assess(pm, _num(pm.get("marketValue")), ctx, "plantilla")
+        it["clause"] = int(_num(p.get("buyoutClause")))
+        it["unlock"] = p.get("buyoutClauseLockedEndTime")
         it["signals"] = sell_signals(it["trend"], it["prob"], it["status"])
         squad.append(it)
 
@@ -293,6 +371,10 @@ def build_review(client, now=None):
         "clauses_soon": soon_ok, "clauses_soon_discarded": soon_out,
         "clauses_free": free_ok[:FREE_CLAUSES_SHOWN], "clauses_free_total": len(free),
         "squad": squad, "shield": shield,
+        "advanced": [{"gameweek": n, "date": m["matchDate"],
+                      "home": names.get(str(m.get("localId")), "?"),
+                      "away": names.get(str(m.get("visitorId")), "?")}
+                     for n, m in advanced],
     }
 
 
@@ -312,83 +394,93 @@ def _when(value):
     return f"{DAYS[dt.weekday()]} {dt.day}/{dt.month} {dt:%H:%M}"
 
 
-def _facts(it):
-    parts = ["tit. ?" if it["prob"] is None else f"tit. {it['prob']}%"]
-    if it["trend"] is not None:
-        parts.append(f"7d {it['trend']:+.1f}%")
-    if it["points"] is not None:
-        parts.append(f"{it['points']:.1f} pts/j")
-    if it["ease"] is not None:
-        parts.append("cal. " + ("fácil" if it["ease"] >= 0.6 else
-                                "difícil" if it["ease"] <= 0.4 else "medio"))
-    if it["status"] == "doubtful":
-        parts.append("DUDA")
-    return " · ".join(parts)
+def _trend_icon(trend):
+    if trend is None:
+        return "❔"
+    if abs(trend) < TREND_FLAT:
+        return "➡️"
+    return "📈" if trend > 0 else "📉"
+
+
+def _player(it, now, kind):
+    """One player block in the user's layout; `kind` decides the extra lines."""
+    start = "sin dato" if it["prob"] is None else f"{it['prob']}%"
+    if it["status"] in UNAVAILABLE:
+        start += f" ({UNAVAILABLE[it['status']]})"
+    elif it["status"] == "doubtful":
+        start += " (duda)"
+    out = [f"{_trend_icon(it['trend'])} {it['name']} ({it['pos']})",
+           f"- TITULAR: {start}",
+           f"- VALOR ACTUAL: {_m(it['value'])}"]
+    if kind in ("soon", "free"):
+        out.append(f"- CLAUSULA: {_m(it['price'])}")
+    if kind == "squad":
+        out.append(f"- CLAUSULA: {_m(it['clause'])}")
+    if kind in ("soon", "squad"):
+        unlock = _parse(it["unlock"])
+        label = _when(unlock) if unlock and unlock > now else "ya libre"
+        if kind == "soon" and it["in_lockout"]:
+            label += " ⛔ dentro del bloqueo"
+        out.append(f"- LIBRE: {label}")
+    out.append(f"- PUJA IDEAL: {_m(it['ideal'])}")
+    match = it["match"]
+    out.append(f"- PARTIDO: {match[0]} ({match[1]}) · {_when(match[2])}"
+               if match else "- PARTIDO: sin dato")
+    for number, points in it["free_points"]:
+        out.append(f"- 🎁 PUNTOS J{number} ya jugada: {points}")
+    return "\n".join(out)
 
 
 def format_review(r):
-    out = [f"REVISIÓN — {r['league']}",
-           f"Saldo {_m(r['money'])} · disponible {_m(r['budget'])} "
-           f"(reserva {_m(r['money'] - r['budget'])})"]
+    now = _parse(r["now"])
     start = _parse(r["start"])
+    head = [f"REVISION — {r['league']}", "", f"💰 SALDO: {_m(r['money'])}"]
+    if start:
+        head.append(f"📅 CALENDARIO: J{r['gameweek']} empieza {_when(start)}")
+    blocks = ["\n".join(head),
+              "OPINION EXPERTOS\nSin análisis todavía (llega en la iteración 2)."]
+
+    def section(title, items, kind, empty):
+        blocks.append(title)
+        blocks.extend(_player(i, now, kind) for i in items)
+        if not items:
+            blocks.append(empty)
+
+    section("🛒 MERCADO 🛒", r["market"], "market", "Nada cumple los filtros.")
+    section("🔓 CLAUSULAS QUE SE LIBERAN EN 48H 🔓", r["clauses_soon"], "soon",
+            "Ninguna cumple los filtros.")
+    section("🔓 MEJORES CLAUSULAS YA LIBRES 🔓", r["clauses_free"], "free",
+            "Ninguna cumple los filtros.")
+    section("👥 TU PLANTILLA 👥", r["squad"], "squad", "Sin jugadores.")
+
+    info = ["ℹ️ INFORMACIÓN"]
+    info.append(f"Disponible para gastar: {_m(r['budget'])} "
+                f"(reserva {_m(r['money'] - r['budget'])})")
     if start:
         lock = start - CLAUSE_LOCKOUT
-        out.append(f"J{r['gameweek']} empieza {_when(start)}")
-        if lock <= _parse(r["now"]) < start:
-            out.append("⛔ Cláusulas bloqueadas ahora (24 h antes de la jornada)")
-        else:
-            out.append(f"Cláusulas bloqueadas desde {_when(lock)}")
-    out.append("Expertos: sin análisis todavía.")
-    out += [f"⚠️ {w}" for w in r["warnings"]]
-
-    out += ["", "— MERCADO —"]
-    for i, it in enumerate(r["market"], 1):
-        out.append(f"{i}. {it['name']} ({it['pos']}) · nota {it['score']:.0f}")
-        out.append(f"   {_facts(it)}")
-        label = "puja sugerida" if it["seller"] == "LaLiga" else "pide"
-        out.append(f"   valor {_m(it['value'])} · {label} {_m(it['suggested'])} "
-                   f"· cierra {_when(it['closes'])}")
-    if not r["market"]:
-        out.append("Nada cumple los filtros.")
-    out.append(f"Descartados: {len(r['market_discarded'])}")
-
-    out += ["", "— CLÁUSULAS QUE SE LIBERAN EN 48 H —"]
-    for it in r["clauses_soon"]:
-        out.append(f"• {it['name']} ({it['pos']}, de {it['owner']}) · nota {it['score']:.0f}")
-        out.append(f"   {_facts(it)}")
-        out.append(f"   cláusula {_m(it['price'])} ({it['overpay']:+.0%} sobre valor) "
-                   f"· se libera {_when(it['unlock'])}")
-        if it["in_lockout"]:
-            out.append("   ⛔ se libera durante el bloqueo: no se podrá pagar entonces")
-    for it in r["clauses_soon_discarded"]:
-        out.append(f"✗ {it['name']} ({_m(it['price'])}): {', '.join(it['reasons'])}")
-    if not r["clauses_soon"] and not r["clauses_soon_discarded"]:
-        out.append("Ninguna.")
-
-    out += ["", f"— MEJORES CLÁUSULAS YA LIBRES ({r['clauses_free_total']} en total) —"]
-    for it in r["clauses_free"]:
-        out.append(f"• {it['name']} ({it['pos']}, de {it['owner']}) · nota {it['score']:.0f}")
-        out.append(f"   {_facts(it)}")
-        out.append(f"   cláusula {_m(it['price'])} ({it['overpay']:+.0%} sobre valor)")
-    if not r["clauses_free"]:
-        out.append("Ninguna cumple los filtros.")
-
-    out += ["", "— TU PLANTILLA —"]
-    sell = [i for i in r["squad"] if len(i["signals"]) >= 2]
-    watch = [i for i in r["squad"] if len(i["signals"]) == 1]
-    for it in sell:
-        out.append(f"🔻 Vender: {it['name']} ({_m(it['value'])}) — {', '.join(it['signals'])}")
-    for it in watch:
-        out.append(f"👀 {it['name']} ({_m(it['value'])}) — {it['signals'][0]}")
-    if not sell and not watch:
-        out.append("Sin señales de venta.")
-    s = r["shield"]
-    if s:
-        out.append(f"🛡 Blindar (en la app): {s['nombre']} — valor {_m(s['value'])}, "
-                   f"cláusula {_m(s['clause'])}")
+        info.append("⛔ Cláusulas bloqueadas ahora" if lock <= now < start
+                    else f"⛔ Cláusulas bloqueadas desde {_when(lock)}")
+    for m in r["advanced"]:
+        info.append(f"🎁 Adelantado J{m['gameweek']}: {m['home']} - {m['away']}, "
+                    f"{_when(m['date'])} (no bloquea cláusulas)")
+    closing = sorted((i for i in r["market"] if _parse(i["closes"])
+                      and _parse(i["closes"]) - now <= timedelta(hours=24)),
+                     key=lambda i: i["closes"])
+    for i in closing:
+        info.append(f"⏰ {i['name']} cierra {_when(i['closes'])} "
+                    f"({'subasta' if i['seller'] == 'LaLiga' else 'pide ' + _m(i['price'])})")
+    for i in r["squad"]:
+        if len(i["signals"]) >= 2:
+            info.append(f"🔻 Vender {i['name']}: {', '.join(i['signals'])}")
+    shield = r["shield"]
+    if shield:
+        info.append(f"🛡 Blindar (en la app): {shield['nombre']}")
     elif start:
-        out.append(f"🛡 Blindaje: ventana desde {_when(start - timedelta(hours=72))}")
-
-    out += ["", f"Puja ideal de referencia: {BID_REFERENCE_URL}",
-            "La puja sugerida es una estimación propia aún sin validar."]
-    return "\n".join(out)
+        info.append(f"🛡 Ventana de blindaje desde {_when(start - timedelta(hours=72))}")
+    info.append(f"Descartados por tus filtros: {len(r['market_discarded'])} del mercado, "
+                f"{len(r['clauses_soon_discarded'])} de las cláusulas a 48 h.")
+    info += [f"⚠️ {w}" for w in r["warnings"]]
+    info.append("PUJA IDEAL es una estimación propia aún sin validar. Referencia: "
+                f"{BID_REFERENCE_URL}")
+    blocks.append("\n".join(info))
+    return "\n\n".join(blocks)

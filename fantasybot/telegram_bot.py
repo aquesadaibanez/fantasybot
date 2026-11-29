@@ -40,7 +40,17 @@ def call(token, method, params, timeout=40):
 
 
 def chunks(text, size=MAX_MESSAGE):
-    """Splits on line boundaries to respect Telegram's message limit."""
+    """Splits to respect Telegram's message limit, between blank-line blocks when
+    they fit, so a player's lines stay together."""
+    blocks = text.split("\n\n")
+    if len(blocks) > 1 and all(len(b) <= size for b in blocks):
+        out = [blocks[0]]
+        for block in blocks[1:]:
+            if len(out[-1]) + len(block) + 2 > size:
+                out.append(block)
+            else:
+                out[-1] += "\n\n" + block
+        return out
     out, current = [], ""
     for line in text.split("\n"):
         while len(line) > size:
