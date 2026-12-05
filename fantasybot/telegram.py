@@ -16,6 +16,7 @@ from . import orders
 from .api import FantasyClient
 
 PUJA_IDEAL_URL = "https://www.analiticafantasy.com/fantasy-la-liga/puja-ideal"
+BALANCE_CHECK_SECONDS = 1800
 LABELS = {"bid": "Puja", "sale": "Venta", "clause": "Cláusula"}
 HELP = ("Te envío cada propuesta con botones. Nada se ejecuta sin confirmar.\n"
         "/plan — órdenes pendientes y confirmadas\n/ayuda — esta ayuda")
@@ -153,8 +154,21 @@ class Bot:
                 self.say(describe(o), reply_markup=keyboard(o["id"]))
                 orders.update(o["id"], ("proposed",), notified=True)
 
+    def check_balance_warning(self):
+        warning = orders.low_balance_warning(self._client_factory())
+        if warning:
+            self.say(warning[1])
+            orders.mark_warned(warning[0])
+
     def _executor(self):
+        next_check = 0
         while True:
+            if time.monotonic() >= next_check:
+                next_check = time.monotonic() + BALANCE_CHECK_SECONDS
+                try:
+                    self.check_balance_warning()
+                except Exception as e:
+                    print(f"[balance] {e}")
             try:
                 if any(o["status"] == "confirmed" for o in orders.all_orders()):
                     orders.run_due(self._client_factory(), self.say)

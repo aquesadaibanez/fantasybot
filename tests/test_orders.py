@@ -15,9 +15,18 @@ def iso(seconds):
 class FakeClient:
     def __init__(self, money=20_000_000, close=40, value=1_000_000, extra=None):
         self.money, self.bids, self.sales = money, [], []
-        self.listing = {"id": "m1", "expirationDate": iso(close),
+        self.listing = {"id": "m1", "discr": "marketPlayerLeague", "expirationDate": iso(close + 2),
                         "playerMaster": {"marketValue": value}}
         self.extra = extra or []
+
+        # by default the gameweek starts soon after the close: last market
+        self.gameweek = [iso(3 * 3600)]
+
+    def current_week(self):
+        return {"weekNumber": 15, "nextWeek": 16}
+
+    def calendar(self, number):
+        return [{"matchDate": d} for d in self.gameweek]
 
     def default_ids(self):
         return "l", "t"
@@ -75,7 +84,7 @@ class OrdersTest(Base):
         orders.confirm(client, order["id"])
         self.run_due(client)
         self.assertEqual(client.bids, [("m1", 2_000_000)])
-        self.assertAlmostEqual(self.waits[0], 25, delta=2)
+        self.assertAlmostEqual(self.waits[0], 27, delta=2)
         self.assertEqual(orders.get(order["id"])["status"], "done")
         self.assertEqual(self.alerts, [])
         self.run_due(client)
@@ -95,6 +104,53 @@ class OrdersTest(Base):
         client = FakeClient(money=10_000_000, extra=[{"id": "x", "bid": {"money": 4_000_000}}])
         third = orders.propose("bid", "m3", 2_500_000, "Más", due=iso(40))
         self.assertRaises(orders.OrderError, orders.confirm, client, third["id"])
+
+    def test_earlier_markets_may_go_negative(self):
+        client = FakeClient(money=1_000_000)
+        client.gameweek = [iso(3 * 86400)]
+        orders.confirm(client, self.bid(8_000_000)["id"])
+        self.run_due(client)
+        self.assertEqual(client.bids, [("m1", 8_000_000)])
+
+    def test_unknown_gameweek_keeps_the_limit(self):
+        client = FakeClient(money=1_000_000)
+        client.gameweek = []
+        order = self.bid(8_000_000)
+        self.assertRaises(orders.OrderError, orders.confirm, client, order["id"])
+
+    def test_gameweek_start_is_the_main_block(self):
+        at = lambda day, hour: datetime(2026, 8, day, hour, tzinfo=timezone.utc)
+        advanced = [at(3, 21), at(15, 19), at(16, 17), at(16, 19)]
+        self.assertEqual(orders.main_block_start(advanced), at(15, 19))
+        postponed = [at(15, 19), at(15, 21), at(16, 17), at(17, 21), at(19, 21),
+                     at(25, 21), at(26, 21), at(27, 20)]
+        self.assertEqual(orders.main_block_start(postponed), at(15, 19))
+
+    def test_low_balance_warning_only_once_and_only_the_day_before(self):
+        now = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+        client = FakeClient(money=2_000_000)
+        client.listing["expirationDate"] = "2026-12-10T11:11:00+00:00"
+        client.gameweek = ["2026-12-11T21:00:00+00:00"]
+        warning = orders.low_balance_warning(client, now)
+        self.assertIn("2.000.000 €", warning[1])
+        self.assertIsNone(orders.low_balance_warning(client, now - timedelta(days=1)))
+        client.money = 9_000_000
+        self.assertIsNone(orders.low_balance_warning(client, now))
+        client.money = 2_000_000
+        orders.mark_warned(warning[0])
+        self.assertIsNone(orders.low_balance_warning(client, now))
+
+    def test_only_the_last_daily_close_is_limited(self):
+        close = datetime(2026, 12, 10, 11, 11, tzinfo=timezone.utc)
+        market = [{"discr": "marketPlayerLeague", "expirationDate": close.isoformat()}]
+        kickoff = datetime(2026, 12, 12, 21, 0, tzinfo=timezone.utc)
+        day = timedelta(days=1)
+        self.assertFalse(orders.floor_applies(market, close, kickoff))
+        self.assertFalse(orders.floor_applies(market, close + day, kickoff))
+        self.assertTrue(orders.floor_applies(market, close + 2 * day, kickoff))
+        # an offer expiring mid-afternoon belongs to the next day's market
+        self.assertTrue(orders.floor_applies(market, close + day + timedelta(hours=4), kickoff))
+        self.assertFalse(orders.floor_applies(market, close + 3 * day, kickoff))
 
     def test_unreadable_live_bid_fails_closed(self):
         self.assertRaises(orders.OrderError, orders.live_bids, [{"bid": True}])

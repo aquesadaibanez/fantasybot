@@ -149,6 +149,14 @@ class FantasyClient:
                 break
         return all_acts
 
+    def current_week(self):
+        """{weekNumber, nextWeek, isLive, openingWeekDate, closingWeekDate}."""
+        return self.get(self._cmp("/week/current?x-lang=es"))
+
+    def calendar(self, week_number):
+        """Matches of a gameweek: [{matchDate, localId, visitorId, matchState, ...}]."""
+        return self.get(self._cmp(f"/calendar?weekNumber={week_number}&x-lang=es"))
+
     def all_players(self):
         """Fetches master list of all players in the competition with past season points and valuations."""
         return self.get(self._cmp("/players?x-lang=es"))

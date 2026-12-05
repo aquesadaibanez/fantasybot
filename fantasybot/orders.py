@@ -5,7 +5,8 @@ Lifecycle: proposed -> confirmed -> executing -> done | failed
 
 Limits enforced here, not by the model:
   - nothing runs unless it was confirmed;
-  - balance minus everything committed never drops below the minimum;
+  - in the last market before a gameweek starts, balance minus everything
+    committed never drops below the minimum (earlier markets may go negative);
   - a bid is sent for exactly the confirmed amount, FINAL_SECONDS before close.
 """
 
@@ -14,7 +15,7 @@ import fcntl
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import config, events, guard
 
@@ -132,15 +133,120 @@ def live_bids(market) -> int:
     return total
 
 
+def floor_applies(market, when, kickoff) -> bool:
+    """True when `when` falls in the last market that closes before `kickoff`.
+    The market closes once a day, at the time the system listings expire. If
+    either time is unknown, the answer is True: keep the limit."""
+    closes = [parse_time(e["expirationDate"]) for e in market
+              if e.get("discr") == "marketPlayerLeague" and e.get("expirationDate")]
+    if not closes or not kickoff:
+        return True
+    day = timedelta(days=1)
+    first = min(closes)
+    close = first - ((first - when) // day) * day  # first daily close >= `when`
+    return close < kickoff <= close + day
+
+
+SAME_BLOCK_GAP = timedelta(hours=36)  # longer than this splits a gameweek in two
+
+
+def main_block_start(dates):
+    """Start of the block holding most of a gameweek's matches. Matches brought
+    forward or postponed sit apart from it and don't mark the gameweek's start."""
+    blocks = []
+    for date in sorted(dates):
+        if blocks and date - blocks[-1][-1] <= SAME_BLOCK_GAP:
+            blocks[-1].append(date)
+        else:
+            blocks.append([date])
+    return max(blocks, key=len)[0]  # the earliest one on a tie
+
+
+def next_gameweek_start(client, now=None):
+    """First match of the next gameweek that has not started, from LaLiga's own
+    calendar (see `main_block_start`). None if it can't be determined."""
+    now = now or _now()
+    try:
+        week = client.current_week()
+        for number in (week["weekNumber"], week.get("nextWeek")):
+            if not number:
+                continue
+            dates = [parse_time(m["matchDate"])
+                     for m in client.calendar(number) if m.get("matchDate")]
+            if not dates:
+                continue
+            start = main_block_start(dates)
+            if start > now:
+                return start
+    except Exception:
+        return None
+    return None
+
+
 def check_balance(client, league_id, team_id, order):
-    money = client.team(league_id, team_id)["teamMoney"]
     market = client.market(league_id)
+    when = max(parse_time(order["due"]) or _now(), _now())
+    if not floor_applies(market, when, next_gameweek_start(client)):
+        return  # not the last market before the gameweek: going negative is allowed
+    money = client.team(league_id, team_id)["teamMoney"]
     # An order of ours that is already placed shows up in the market, not in
     # `committed` (it is 'done'), so the two never count the same bid twice.
     left = money - live_bids(market) - committed(all_orders(), order["id"]) - order["amount"]
     if left < min_balance():
-        raise OrderError(f"El saldo quedaría en {left:,} €, por debajo del mínimo "
-                         f"de {min_balance():,} €.")
+        raise OrderError(f"Es el último mercado antes de la jornada y el saldo quedaría "
+                         f"en {left:,} €, por debajo del mínimo de {min_balance():,} €.")
+
+
+WARNED_PATH_NAME = "low_balance_warned"
+WARNING_LEAD = timedelta(hours=26)  # the day before the last market closes
+
+
+def low_balance_warning(client, now=None):
+    """(key, message) the day before the last market of a gameweek closes, if the
+    available balance is below the minimum; otherwise None. `mark_warned(key)`
+    once it has been delivered."""
+    now = now or _now()
+    league_id, team_id = client.default_ids()
+    market = client.market(league_id)
+    closes = [parse_time(e["expirationDate"]) for e in market
+              if e.get("discr") == "marketPlayerLeague" and e.get("expirationDate")]
+    kickoff = next_gameweek_start(client, now)
+    if not closes or not kickoff:
+        return None
+    day = timedelta(days=1)
+    first = min(closes)
+    last = first + ((kickoff - first) // day) * day
+    if last >= kickoff:
+        last -= day
+    key = last.date().isoformat()
+    if not now < last <= now + WARNING_LEAD or key == _warned():
+        return None
+    left = (client.team(league_id, team_id)["teamMoney"] - live_bids(market)
+            - committed(all_orders()))
+    if left >= min_balance():
+        return None
+    euros = lambda n: f"{n:,}".replace(",", ".") + " €"
+    return key, (f"⚠️ Tu saldo disponible es de {euros(left)}, por debajo de los "
+                 f"{euros(min_balance())}. El último mercado antes de la jornada cierra el "
+                 f"{last:%d/%m a las %H:%M} y la jornada empieza el {kickoff:%d/%m a las %H:%M}.")
+
+
+def _warned_path():
+    return os.path.join(os.path.dirname(PATH), WARNED_PATH_NAME)
+
+
+def _warned():
+    try:
+        with open(_warned_path(), encoding="utf-8") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return None
+
+
+def mark_warned(key):
+    os.makedirs(os.path.dirname(PATH), exist_ok=True)
+    with open(_warned_path(), "w", encoding="utf-8") as f:
+        f.write(key)
 
 
 def confirm(client, order_id) -> dict:
