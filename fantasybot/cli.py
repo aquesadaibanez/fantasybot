@@ -376,6 +376,21 @@ def cmd_bid_run(args):
     bidding.run_bid_plan(lid, dry_run=args.dry_run)
 
 
+def cmd_propose(args):
+    from . import orders
+    try:
+        _print_json(orders.propose(args.kind, args.target_id, args.amount, args.name,
+                                   reason=args.reason, due=args.due))
+    except (orders.OrderError, ValueError) as e:
+        print(f"[ERROR] {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def cmd_bot(args):
+    from . import telegram
+    telegram.main()
+
+
 def cmd_due(args):
     """Fire due reminders. Meant for a scheduler (every minute)."""
     now = datetime.now(timezone.utc)
@@ -757,6 +772,17 @@ def build_parser():
     sr = sub.add_parser("bid-run", help="run the bid plan at close (for cron)")
     sr.add_argument("--dry-run", action="store_true")
     sr.set_defaults(func=cmd_bid_run)
+
+    pr = sub.add_parser("propose", help="propose an order for Telegram confirmation")
+    pr.add_argument("kind", choices=["bid", "sale", "clause"])
+    pr.add_argument("target_id", help="marketId (bid) or player id (sale, clause)")
+    pr.add_argument("amount", type=int)
+    pr.add_argument("--name", required=True)
+    pr.add_argument("--reason", default="")
+    pr.add_argument("--due", help="market close or clause unlock (ISO 8601)")
+    pr.set_defaults(func=cmd_propose)
+
+    sub.add_parser("bot", help="Telegram confirmation bot").set_defaults(func=cmd_bot)
 
     return p
 

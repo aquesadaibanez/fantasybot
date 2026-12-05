@@ -2,9 +2,8 @@
 
 Autonomy authorized by the user:
   - Lineup: applies the best lineup (reversible, no spending).
-  - Bid/cancel in market: places bids on profitable flips and pulls those that no
-    longer apply (reversible until market close). May use the whole balance.
-  - Buyouts: NOT automatic (irreversible spending) → left as an alert/task.
+  - Bids, sales and buyouts: NOT automatic. They are only planned here and run
+    through orders.py after the user confirms them.
 
 Everything runs through `dry_run`: if True, it only returns the PLAN without
 touching anything.
@@ -178,5 +177,7 @@ def act(client, league_id, team_id, team, best, current_ids, dry_run=True,
     return {
         "lineup": apply_lineup(client, team_id, best, current_ids, dry_run,
                                current_coach=current_coach, current_captain=current_captain),
-        "bids": sync_bids(client, league_id, team, dry_run),
+        # Bids are never autonomous: this only plans them. They run through
+        # orders.py once the user confirms each one.
+        "bids": sync_bids(client, league_id, team, dry_run=True),
     }
