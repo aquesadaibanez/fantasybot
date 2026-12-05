@@ -4,17 +4,28 @@ Manages the token (auto-refreshes it before expiry and retries on 401) and
 exposes read and write methods. The rest of the project builds on this.
 """
 
+import functools
 import json
 import os
 import time
 import urllib.error
 import urllib.request
 
-from . import auth, config
+from . import auth, config, guard
 
 
 class FantasyError(Exception):
     pass
+
+
+def _needs_confirmation(method):
+    @functools.wraps(method)
+    def wrapper(*args, **kwargs):
+        if not guard.is_open():
+            raise FantasyError(
+                f"{method.__name__} is blocked: it needs your confirmation on Telegram.")
+        return method(*args, **kwargs)
+    return wrapper
 
 
 class FantasyClient:
@@ -138,44 +149,60 @@ class FantasyClient:
                 break
         return all_acts
 
+    def current_week(self):
+        """{weekNumber, nextWeek, isLive, openingWeekDate, closingWeekDate}."""
+        return self.get(self._cmp("/week/current?x-lang=es"))
+
+    def calendar(self, week_number):
+        """Matches of a gameweek: [{matchDate, localId, visitorId, matchState, ...}]."""
+        return self.get(self._cmp(f"/calendar?weekNumber={week_number}&x-lang=es"))
+
     def all_players(self):
         """Fetches master list of all players in the competition with past season points and valuations."""
         return self.get(self._cmp("/players?x-lang=es"))
 
     # --- writes: market ---
+    @_needs_confirmation
     def make_bid(self, league_id, market_id, money):
         return self.post(self._cmp(
             f"/league/{league_id}/market/{market_id}/bid?x-lang=es"), {"money": money})
 
+    @_needs_confirmation
     def modify_bid(self, league_id, market_id, bid_id, money):
         return self.put(self._cmp(
             f"/league/{league_id}/market/{market_id}/bid/{bid_id}?x-lang=es"),
             {"money": money})
 
+    @_needs_confirmation
     def cancel_bid(self, league_id, market_id, bid_id):
         return self.delete(self._cmp(
             f"/league/{league_id}/market/{market_id}/bid/{bid_id}/cancel?x-lang=es"))
 
+    @_needs_confirmation
     def sell_player(self, league_id, player_id, sale_price):
         return self.post(self._cmp(f"/league/{league_id}/market/sell?x-lang=es"),
                          {"playerId": player_id, "salePrice": sale_price})
 
+    @_needs_confirmation
     def accept_offer(self, league_id, market_id, offer_id, money):
         return self.post(self._cmp(
             f"/league/{league_id}/market/{market_id}/offer/{offer_id}/accept?x-lang=es"),
             {"offerMoney": money})
 
+    @_needs_confirmation
     def decline_offer(self, league_id, market_id, offer_id):
         return self.post(self._cmp(
             f"/league/{league_id}/market/{market_id}/offer/{offer_id}/reject?x-lang=es"))
 
     # --- writes: buyout clauses ---
+    @_needs_confirmation
     def pay_buyout_clause(self, league_id, player_id, amount):
         """Buyout: pays the release clause of another manager's player."""
         return self.post(self._cmp(
             f"/league/{league_id}/buyout/{player_id}/pay?x-lang=es"),
             {"buyoutClauseToPay": amount})
 
+    @_needs_confirmation
     def increase_buyout_clause(self, league_id, player_id, amount):
         """Raises the clause of one of your players to protect them."""
         return self.post(self._cmp(
@@ -189,6 +216,7 @@ class FantasyClient:
         return self.get(self._cmp(
             f"/league/{league_id}/player-team/{player_team_id}/check-shield?x-lang=es"))
 
+    @_needs_confirmation
     def shield_player(self, league_id, player_team_id):
         """Shield (blindar) one of your players so a rival can't buy him via his buyout
         clause. FREE — done through a rewarded-ad flow.
